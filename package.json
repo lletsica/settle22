@@ -1,0 +1,39 @@
+{
+  "name": "settle22",
+  "version": "0.1.0",
+  "description": "Open-source ISO 20022 to stablecoin settlement adapter",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "tsx --test test/*.test.ts",
+    "lint": "echo \"no linter yet\""
+  },
+  "keywords": [
+    "iso20022",
+    "pacs.008",
+    "pacs.002",
+    "stablecoin",
+    "usdc",
+    "payments",
+    "settlement",
+    "fintech",
+    "web3"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^4.5.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

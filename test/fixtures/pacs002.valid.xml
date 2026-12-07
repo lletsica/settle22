@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.002.001.10">
+  <FIToFIPmtStsRpt>
+    <GrpHdr>
+      <MsgId>STS-2026-0001</MsgId>
+      <CreDtTm>2026-12-07T10:05:00Z</CreDtTm>
+    </GrpHdr>
+    <TxInfAndSts>
+      <Sts>ACSC</Sts>
+      <OrgnlEndToEndId>E2E-0001</OrgnlEndToEndId>
+      <OrgnlTxId>TX-0001</OrgnlTxId>
+      <OrgnlUETR>8d3e6c1a-2b4f-4c9d-9e7a-1f2b3c4d5e6f</OrgnlUETR>
+    </TxInfAndSts>
+  </FIToFIPmtStsRpt>
+</Document>

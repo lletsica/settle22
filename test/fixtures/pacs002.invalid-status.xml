@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.002.001.10">
+  <FIToFIPmtStsRpt>
+    <GrpHdr>
+      <MsgId>STS-2026-0002</MsgId>
+      <CreDtTm>2026-12-07T10:06:00Z</CreDtTm>
+    </GrpHdr>
+    <TxInfAndSts>
+      <Sts>XXXX</Sts>
+      <OrgnlEndToEndId>E2E-0001</OrgnlEndToEndId>
+    </TxInfAndSts>
+  </FIToFIPmtStsRpt>
+</Document>
