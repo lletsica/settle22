@@ -1,0 +1,193 @@
+import type { Pacs008GroupHeader, Pacs008Transaction } from "./pacs008.js";
+
+export type SettlementState =
+  | "RECEIVED"
+  | "VALIDATED"
+  | "SUBMITTED"
+  | "FINALIZED"
+  | "REJECTED";
+
+export interface SettlementInstruction {
+  /** Primary idempotency key (UETR or MsgId+EndToEndId). */
+  idempotencyKey: string;
+  batchId?: string;
+  instructionId?: string;
+  endToEndId: string;
+  amount: string;
+  currency: string;
+  recipientAddress: string;
+  fundingAccount?: string;
+  memo?: string;
+}
+
+export interface SettlementRecord {
+  key: string;
+  state: SettlementState;
+  txHash?: string;
+  reasonCode?: string;
+  updatedAt: string;
+}
+
+export interface ChainSubmitResult {
+  txHash: string;
+}
+
+export type ChainConfirmation = "PENDING" | "FINALIZED" | "REVERTED";
+
+export interface ChainExecutor {
+  submit(instruction: SettlementInstruction): Promise<ChainSubmitResult>;
+  confirm(txHash: string): Promise<ChainConfirmation>;
+}
+
+export interface SettlementStore {
+  get(key: string): Promise<SettlementRecord | undefined>;
+  put(record: SettlementRecord): Promise<void>;
+}
+
+/** In-memory store. Useful for tests and single-process demos. */
+export function createInMemorySettlementStore(): SettlementStore {
+  const records = new Map<string, SettlementRecord>();
+  return {
+    async get(key: string) {
+      const record = records.get(key);
+      return record ? { ...record } : undefined;
+    },
+    async put(record: SettlementRecord) {
+      records.set(record.key, { ...record });
+    },
+  };
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function isTerminal(state: SettlementState): boolean {
+  return state === "FINALIZED" || state === "REJECTED";
+}
+
+export function idempotencyKeyFor(
+  tx: Pick<Pacs008Transaction, "uetr" | "endToEndId">,
+  header: Pick<Pacs008GroupHeader, "messageId">,
+): string {
+  if (tx.uetr) return tx.uetr;
+  const msgId = header.messageId ?? "";
+  const endToEndId = tx.endToEndId ?? "";
+  return `${msgId}:${endToEndId}`;
+}
+
+/** Build a settlement instruction from a parsed pacs.008 transaction (A2: address is supplied). */
+export function buildInstruction(
+  tx: Pick<
+    Pacs008Transaction,
+    "instructionId" | "endToEndId" | "uetr" | "amount" | "currency" | "debtorName" | "remittanceInformation"
+  >,
+  header: Pick<Pacs008GroupHeader, "messageId">,
+  recipientAddress: string,
+): SettlementInstruction {
+  const endToEndId = tx.endToEndId ?? "";
+  const amount = tx.amount ?? "";
+  const currency = tx.currency ?? "";
+  return {
+    idempotencyKey: idempotencyKeyFor({ uetr: tx.uetr, endToEndId }, header),
+    batchId: header.messageId,
+    instructionId: tx.instructionId,
+    endToEndId,
+    amount,
+    currency,
+    recipientAddress,
+    fundingAccount: tx.debtorName,
+    memo: tx.remittanceInformation,
+  };
+}
+
+export interface ExecuteSettlementOptions {
+  store: SettlementStore;
+  executor: ChainExecutor;
+  now?: () => string;
+}
+
+/**
+ * Execute a settlement instruction with idempotency.
+ *
+ * - Terminal duplicate (same key) returns the stored record with no side effects.
+ * - SUBMITTED duplicate resumes confirmation instead of resubmitting.
+ * - New instruction is submitted, then confirmed (finality-aware via executor).
+ */
+export async function executeSettlement(
+  instruction: SettlementInstruction,
+  options: ExecuteSettlementOptions,
+): Promise<SettlementRecord> {
+  const now = options.now ?? nowIso;
+  const existing = await options.store.get(instruction.idempotencyKey);
+  if (existing && isTerminal(existing.state)) {
+    return existing;
+  }
+
+  let txHash = existing?.txHash;
+  if (!existing) {
+    const received: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "RECEIVED",
+      updatedAt: now(),
+    };
+    await options.store.put(received);
+
+    const validated: SettlementRecord = { ...received, state: "VALIDATED", updatedAt: now() };
+    await options.store.put(validated);
+
+    const submitted = await options.executor.submit(instruction);
+    txHash = submitted.txHash;
+    await options.store.put({
+      key: instruction.idempotencyKey,
+      state: "SUBMITTED",
+      txHash,
+      updatedAt: now(),
+    });
+  }
+
+  if (!txHash) {
+    // Defensive: SUBMITTED record without txHash is invalid; mark rejected.
+    const rejected: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "REJECTED",
+      reasonCode: "RJCT",
+      updatedAt: now(),
+    };
+    await options.store.put(rejected);
+    return rejected;
+  }
+
+  const confirmation = await options.executor.confirm(txHash);
+  if (confirmation === "PENDING") {
+    const pending: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "SUBMITTED",
+      txHash,
+      updatedAt: now(),
+    };
+    await options.store.put(pending);
+    return pending;
+  }
+
+  if (confirmation === "REVERTED") {
+    const rejected: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "REJECTED",
+      txHash,
+      reasonCode: "RJCT",
+      updatedAt: now(),
+    };
+    await options.store.put(rejected);
+    return rejected;
+  }
+
+  const finalized: SettlementRecord = {
+    key: instruction.idempotencyKey,
+    state: "FINALIZED",
+    txHash,
+    updatedAt: now(),
+  };
+  await options.store.put(finalized);
+  return finalized;
+}
