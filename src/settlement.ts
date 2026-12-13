@@ -20,11 +20,22 @@ export interface SettlementInstruction {
   memo?: string;
 }
 
+/** Proprietary rejection reasons used when no ISO 20022 reason code applies. */
+export const SETTLEMENT_PROPRIETARY_REASONS = {
+  REVERTED: "SETTLE22_REVERT",
+  INVALID_STATE: "SETTLE22_INVALID_STATE",
+} as const;
+
 export interface SettlementRecord {
   key: string;
   state: SettlementState;
   txHash?: string;
+  /** ISO 20022 reason code when known (SPEC §6), e.g. AM04, AC04, FF01. */
   reasonCode?: string;
+  /** Proprietary reason code when no ISO code applies. */
+  reasonProprietary?: string;
+  /** Free-text narrative for proprietary rejections (Rsn/AddtlInf). */
+  reasonNarrative?: string;
   updatedAt: string;
 }
 
@@ -64,6 +75,11 @@ function nowIso(): string {
 
 function isTerminal(state: SettlementState): boolean {
   return state === "FINALIZED" || state === "REJECTED";
+}
+
+/** True for terminal settlement states (`FINALIZED`/`REJECTED`). */
+export function isTerminalState(state: SettlementState): boolean {
+  return isTerminal(state);
 }
 
 export function idempotencyKeyFor(
@@ -151,7 +167,8 @@ export async function executeSettlement(
     const rejected: SettlementRecord = {
       key: instruction.idempotencyKey,
       state: "REJECTED",
-      reasonCode: "RJCT",
+      reasonProprietary: SETTLEMENT_PROPRIETARY_REASONS.INVALID_STATE,
+      reasonNarrative: "Submitted record without a transaction hash",
       updatedAt: now(),
     };
     await options.store.put(rejected);
@@ -175,7 +192,8 @@ export async function executeSettlement(
       key: instruction.idempotencyKey,
       state: "REJECTED",
       txHash,
-      reasonCode: "RJCT",
+      reasonProprietary: SETTLEMENT_PROPRIETARY_REASONS.REVERTED,
+      reasonNarrative: "On-chain transfer reverted",
       updatedAt: now(),
     };
     await options.store.put(rejected);

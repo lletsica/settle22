@@ -15,6 +15,13 @@ export const AMOUNT_RE = /^\d{1,18}(\.\d{1,5})?$/;
 export const UETR_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** ISO 20022 reason codes emitted by the Stage 1 status mapper (SPEC §6). */
+export const PACS002_REASON_CODES = {
+  INSUFFICIENT_FUNDS: "AM04",
+  CLOSED_ACCOUNT: "AC04",
+  INVALID_FORMAT: "FF01",
+} as const;
+
 /** ISO 20022 TransactionIndividualStatus codes accepted by the pacs.002 validator. */
 export const PACS002_STATUS_CODES: ReadonlySet<string> = new Set([
   "ACCP",
