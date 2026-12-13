@@ -12,6 +12,7 @@
   "scripts": {
     "build": "tsc",
     "test": "tsx --test test/*.test.ts",
+    "demo": "tsx src/cli-entry.ts",
     "lint": "echo \"no linter yet\""
   },
   "keywords": [

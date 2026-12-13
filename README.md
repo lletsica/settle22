@@ -7,8 +7,10 @@
 integration glue for every rail.
 
 > **Status:** **M1 complete** — ISO 20022 `pacs.008` and `pacs.002` parsing and
-> validation, covered by tests. M2 (settlement engine) and M3 (status mapper +
-> demo) are next.
+> validation. **M2 complete** — settlement engine with state machine,
+> idempotency, and finality-aware confirmation. **M3 complete** — settlement →
+> `pacs.002` status mapper with reason codes and a runnable no-network CLI demo.
+> Everything is covered by tests.
 > - Message mapping: [`docs/SPEC.md`](docs/SPEC.md)
 > - Stage 1 plan: [`docs/grant-proposal.md`](docs/grant-proposal.md)
 
@@ -62,8 +64,25 @@ ISO 20022 pacs.008
 ```bash
 npm install
 npm run build   # type-check + compile to dist/
-npm test        # run the M1 test suite
+npm test        # run the test suite
+npm run demo -- test/fixtures/pacs008.valid.xml   # end-to-end demo, no network
 ```
+
+## Demo (no network)
+
+`npm run demo -- <pacs008.xml>` feeds a `pacs.008` through the settlement
+engine (in-memory store + a fake chain executor) and prints the resulting
+`pacs.002` as JSON:
+
+```bash
+npm run demo -- test/fixtures/pacs008.valid.xml
+npm run demo -- test/fixtures/pacs008.valid.xml --confirm PENDING   # -> PDNG
+npm run demo -- test/fixtures/pacs008.valid.xml --confirm REVERTED  # -> RJCT
+```
+
+Options: `--recipient <address>` (beneficiary address, A2), `--tx-hash <hash>`
+(deterministic chain hash), `--confirm PENDING|FINALIZED|REVERTED`. Exit code is
+`1` when any transaction is `RJCT`, `2` on usage/I/O errors.
 
 ## Usage (M1)
 
@@ -84,8 +103,9 @@ if (!result.ok) {
 See [`docs/grant-proposal.md`](docs/grant-proposal.md). Milestones:
 
 - **M1** — ISO 20022 parser + validator (`pacs.008`, `pacs.002`) — ✅ done
-- **M2** — Settlement engine (USDC on Base, idempotency, finality)
-- **M3** — Status mapper + demo (`docker-compose`) + docs
+- **M2** — Settlement engine (USDC on Base, idempotency, finality) — ✅ done
+  (engine + ports; real EVM adapter is a later stage)
+- **M3** — Status mapper + CLI demo + docs — ✅ done
 
 ## Design principles
 

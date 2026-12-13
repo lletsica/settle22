@@ -149,5 +149,7 @@ test("executeSettlement marks REJECTED when chain reports revert", async () => {
 
   assert.equal(record.state, "REJECTED");
   assert.equal(record.txHash, "0xtx-revert");
-  assert.equal(record.reasonCode, "RJCT");
+  assert.equal(record.reasonCode, undefined);
+  assert.equal(record.reasonProprietary, "SETTLE22_REVERT");
+  assert.ok(record.reasonNarrative);
 });

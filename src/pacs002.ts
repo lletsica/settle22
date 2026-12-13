@@ -10,7 +10,12 @@ export interface Pacs002GroupHeader {
 export interface Pacs002Transaction {
   /** ISO 20022 TransactionIndividualStatus code (e.g. ACSC, PDNG, RJCT). */
   status?: string;
+  /** ISO 20022 reason code (`Rsn/Cd`), e.g. AM04, AC04, FF01. */
   reasonCode?: string;
+  /** Proprietary reason code (`Rsn/Prtry`) when no ISO code applies. */
+  reasonProprietary?: string;
+  /** Free-text reason narrative (`Rsn/AddtlInf`). */
+  reasonNarrative?: string;
   originalEndToEndId?: string;
   originalTransactionId?: string;
   originalUetr?: string;
@@ -19,6 +24,8 @@ export interface Pacs002Transaction {
 
 export interface Pacs002 {
   groupHeader: Pacs002GroupHeader;
+  /** Original message id this report answers (OrgnlGrpInfAndSts/OrgnlMsgId). */
+  originalMessageId?: string;
   /** Optional group-level status from OrgnlGrpInfAndSts/GrpSts. */
   groupStatus?: string;
   transactions: Pacs002Transaction[];
@@ -40,6 +47,8 @@ export function parsePacs002(xml: string): Pacs002 {
   const transactions = toArray<any>(message.TxInfAndSts).map((tx: any): Pacs002Transaction => ({
     status: text(tx?.Sts),
     reasonCode: text(tx?.Rsn?.Cd),
+    reasonProprietary: text(tx?.Rsn?.Prtry),
+    reasonNarrative: text(tx?.Rsn?.AddtlInf),
     originalEndToEndId: text(tx?.OrgnlEndToEndId),
     originalTransactionId: text(tx?.OrgnlTxId),
     originalUetr: text(tx?.OrgnlUETR),
@@ -51,6 +60,7 @@ export function parsePacs002(xml: string): Pacs002 {
       messageId: text(grp.MsgId),
       creationDateTime: text(grp.CreDtTm),
     },
+    originalMessageId: text(message?.OrgnlGrpInfAndSts?.OrgnlMsgId),
     groupStatus: text(message?.OrgnlGrpInfAndSts?.GrpSts),
     transactions,
   };
