@@ -20,11 +20,18 @@ export interface SettlementInstruction {
   memo?: string;
 }
 
+/** EVM address: 0x followed by exactly 40 hex characters. */
+export const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
 /** Proprietary rejection reasons used when no ISO 20022 reason code applies. */
 export const SETTLEMENT_PROPRIETARY_REASONS = {
   REVERTED: "SETTLE22_REVERT",
   INVALID_STATE: "SETTLE22_INVALID_STATE",
 } as const;
+
+function isValidEvmAddress(address: string): boolean {
+  return EVM_ADDRESS_RE.test(address);
+}
 
 export interface SettlementRecord {
   key: string;
@@ -138,6 +145,18 @@ export async function executeSettlement(
   const existing = await options.store.get(instruction.idempotencyKey);
   if (existing && isTerminal(existing.state)) {
     return existing;
+  }
+
+  if (!isValidEvmAddress(instruction.recipientAddress)) {
+    const rejected: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "REJECTED",
+      reasonCode: "AC04",
+      reasonNarrative: "Invalid recipient address: expected 0x-prefixed 40-hex EVM address",
+      updatedAt: now(),
+    };
+    await options.store.put(rejected);
+    return rejected;
   }
 
   let txHash = existing?.txHash;

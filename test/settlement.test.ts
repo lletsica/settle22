@@ -153,3 +153,52 @@ test("executeSettlement marks REJECTED when chain reports revert", async () => {
   assert.equal(record.reasonProprietary, "SETTLE22_REVERT");
   assert.ok(record.reasonNarrative);
 });
+
+test("executeSettlement rejects an invalid recipient address before submit", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      return { txHash: "0xshould-not-happen" };
+    },
+    async confirm() {
+      return "FINALIZED";
+    },
+  };
+
+  const record = await executeSettlement(
+    baseInstruction({ recipientAddress: "not-an-address" }),
+    { store, executor, now: () => "2026-01-01T00:00:00Z" },
+  );
+
+  assert.equal(record.state, "REJECTED");
+  assert.equal(record.txHash, undefined);
+  assert.equal(record.reasonCode, "AC04");
+  assert.equal(record.reasonProprietary, undefined);
+  assert.match(record.reasonNarrative ?? "", /recipient/i);
+  assert.equal(submits, 0);
+});
+
+test("executeSettlement rejects an empty recipient address before submit", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      return { txHash: "0xshould-not-happen" };
+    },
+    async confirm() {
+      return "FINALIZED";
+    },
+  };
+
+  const record = await executeSettlement(
+    baseInstruction({ recipientAddress: "" }),
+    { store, executor, now: () => "2026-01-01T00:00:00Z" },
+  );
+
+  assert.equal(record.state, "REJECTED");
+  assert.equal(record.reasonCode, "AC04");
+  assert.equal(submits, 0);
+});
