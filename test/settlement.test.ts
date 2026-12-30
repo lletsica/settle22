@@ -202,3 +202,71 @@ test("executeSettlement rejects an empty recipient address before submit", async
   assert.equal(record.reasonCode, "AC04");
   assert.equal(submits, 0);
 });
+
+test("executeSettlement rejects amount with more than 6 decimal places before submit", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      return { txHash: "0xshould-not-happen" };
+    },
+    async confirm() {
+      return "FINALIZED";
+    },
+  };
+
+  const record = await executeSettlement(
+    baseInstruction({ amount: "1.2345678" }),
+    { store, executor, now: () => "2026-01-01T00:00:00Z" },
+  );
+
+  assert.equal(record.state, "REJECTED");
+  assert.equal(record.txHash, undefined);
+  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_AMOUNT");
+  assert.match(record.reasonNarrative ?? "", /decimal/);
+  assert.equal(submits, 0);
+});
+
+test("executeSettlement rejects non-positive amount before submit", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      return { txHash: "0xshould-not-happen" };
+    },
+    async confirm() {
+      return "FINALIZED";
+    },
+  };
+
+  const record = await executeSettlement(
+    baseInstruction({ amount: "0.00" }),
+    { store, executor, now: () => "2026-01-01T00:00:00Z" },
+  );
+
+  assert.equal(record.state, "REJECTED");
+  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_AMOUNT");
+  assert.equal(submits, 0);
+});
+
+test("executeSettlement accepts amount with exactly 6 decimal places", async () => {
+  const store = createInMemorySettlementStore();
+  const executor: ChainExecutor = {
+    async submit() {
+      return { txHash: "0xtx-usdc" };
+    },
+    async confirm() {
+      return "FINALIZED";
+    },
+  };
+
+  const record = await executeSettlement(
+    baseInstruction({ amount: "1.234567" }),
+    { store, executor, now: () => "2026-01-01T00:00:00Z" },
+  );
+
+  assert.equal(record.state, "FINALIZED");
+  assert.equal(record.txHash, "0xtx-usdc");
+});

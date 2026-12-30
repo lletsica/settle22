@@ -23,14 +23,23 @@ export interface SettlementInstruction {
 /** EVM address: 0x followed by exactly 40 hex characters. */
 export const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
+/** USDC supports up to 6 fractional digits (Stage 1 / A1). */
+export const USDC_MAX_DECIMALS = 6;
+const USDC_AMOUNT_RE = /^\d{1,18}(\.\d{1,6})?$/;
+
 /** Proprietary rejection reasons used when no ISO 20022 reason code applies. */
 export const SETTLEMENT_PROPRIETARY_REASONS = {
   REVERTED: "SETTLE22_REVERT",
   INVALID_STATE: "SETTLE22_INVALID_STATE",
+  INVALID_AMOUNT: "SETTLE22_INVALID_AMOUNT",
 } as const;
 
 function isValidEvmAddress(address: string): boolean {
   return EVM_ADDRESS_RE.test(address);
+}
+
+function isValidUsdcAmount(amount: string): boolean {
+  return USDC_AMOUNT_RE.test(amount) && Number(amount) > 0;
 }
 
 export interface SettlementRecord {
@@ -153,6 +162,18 @@ export async function executeSettlement(
       state: "REJECTED",
       reasonCode: "AC04",
       reasonNarrative: "Invalid recipient address: expected 0x-prefixed 40-hex EVM address",
+      updatedAt: now(),
+    };
+    await options.store.put(rejected);
+    return rejected;
+  }
+
+  if (!isValidUsdcAmount(instruction.amount)) {
+    const rejected: SettlementRecord = {
+      key: instruction.idempotencyKey,
+      state: "REJECTED",
+      reasonProprietary: SETTLEMENT_PROPRIETARY_REASONS.INVALID_AMOUNT,
+      reasonNarrative: `Invalid amount: expected positive decimal with up to ${USDC_MAX_DECIMALS} fractional digits (USDC)`,
       updatedAt: now(),
     };
     await options.store.put(rejected);
