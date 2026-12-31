@@ -109,7 +109,13 @@ RECEIVED ─▶ VALIDATED ─▶ SUBMITTED ─▶ FINALIZED (ACSC)
 (any state) + duplicate key ─▶ return current state, no side effect
 ```
 
-- `SUBMITTED` may be retried on transient RPC errors (same key).
+- `SUBMITTED` may be retried on transient RPC errors (same key). Confirmation
+  RPC calls retry with exponential backoff (default: 3 attempts, 50 ms base
+  delay; configurable via `ExecuteSettlementOptions.retry`). Executors signal
+  transient failures with `TransientChainError` (or an error flagged
+  `transient: true`). `submit` is not retried automatically because an ambiguous
+  failure could double-send on-chain; the persisted `SUBMITTED` record lets a
+  later call resume confirmation safely.
 - A reorg before `FINALIZED` re-evaluates; the engine may resubmit, still under
   the same idempotency key.
 
