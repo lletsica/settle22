@@ -5,6 +5,7 @@ import {
   buildInstruction,
   createInMemorySettlementStore,
   executeSettlement,
+  TransientChainError,
   type ChainExecutor,
   type SettlementInstruction,
 } from "../src/settlement.js";
@@ -353,152 +354,164 @@ test("executeSettlement accepts a valid UETR idempotency key", async () => {
   assert.equal(record.state, "FINALIZED");
 });
 
-test("executeSettlement rejects amount with more than 6 decimal places before submit", async () => {
+test("executeSettlement retries transient confirm errors with exponential backoff", async () => {
   const store = createInMemorySettlementStore();
+  const delays: number[] = [];
   let submits = 0;
+  let confirms = 0;
   const executor: ChainExecutor = {
     async submit() {
       submits += 1;
-      return { txHash: "0xshould-not-happen" };
+      return { txHash: "0xtx-retry" };
     },
     async confirm() {
+      confirms += 1;
+      if (confirms < 3) throw new TransientChainError("RPC unavailable");
       return "FINALIZED";
     },
   };
 
-  const record = await executeSettlement(
-    baseInstruction({ amount: "1.2345678" }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
-
-  assert.equal(record.state, "REJECTED");
-  assert.equal(record.txHash, undefined);
-  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_AMOUNT");
-  assert.match(record.reasonNarrative ?? "", /decimal/);
-  assert.equal(submits, 0);
-});
-
-test("executeSettlement rejects non-positive amount before submit", async () => {
-  const store = createInMemorySettlementStore();
-  let submits = 0;
-  const executor: ChainExecutor = {
-    async submit() {
-      submits += 1;
-      return { txHash: "0xshould-not-happen" };
+  const record = await executeSettlement(baseInstruction(), {
+    store,
+    executor,
+    now: () => "2026-01-01T00:00:00Z",
+    retry: {
+      maxAttempts: 3,
+      initialDelayMs: 50,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
     },
-    async confirm() {
-      return "FINALIZED";
-    },
-  };
-
-  const record = await executeSettlement(
-    baseInstruction({ amount: "0.00" }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
-
-  assert.equal(record.state, "REJECTED");
-  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_AMOUNT");
-  assert.equal(submits, 0);
-});
-
-test("executeSettlement accepts amount with exactly 6 decimal places", async () => {
-  const store = createInMemorySettlementStore();
-  const executor: ChainExecutor = {
-    async submit() {
-      return { txHash: "0xtx-usdc" };
-    },
-    async confirm() {
-      return "FINALIZED";
-    },
-  };
-
-  const record = await executeSettlement(
-    baseInstruction({ amount: "1.234567" }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
+  });
 
   assert.equal(record.state, "FINALIZED");
-  assert.equal(record.txHash, "0xtx-usdc");
+  assert.equal(record.txHash, "0xtx-retry");
+  assert.equal(submits, 1);
+  assert.equal(confirms, 3);
+  assert.deepEqual(delays, [50, 100]);
 });
 
-test("executeSettlement rejects missing idempotency key material before touching store or chain", async () => {
-  let storeGets = 0;
-  let storePuts = 0;
-  const store = {
-    async get() {
-      storeGets += 1;
-      return undefined;
-    },
-    async put() {
-      storePuts += 1;
-    },
-  };
-  let submits = 0;
-  const executor: ChainExecutor = {
-    async submit() {
-      submits += 1;
-      return { txHash: "0xshould-not-happen" };
-    },
-    async confirm() {
-      return "FINALIZED";
-    },
-  };
-
-  const record = await executeSettlement(
-    baseInstruction({ idempotencyKey: ":", batchId: "", endToEndId: "" }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
-
-  assert.equal(record.state, "REJECTED");
-  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_IDEMPOTENCY_KEY");
-  assert.match(record.reasonNarrative ?? "", /idempotency/i);
-  assert.equal(submits, 0);
-  assert.equal(storeGets, 0);
-  assert.equal(storePuts, 0);
-});
-
-test("executeSettlement rejects when fallback key is missing EndToEndId", async () => {
+test("executeSettlement uses default retry policy when only sleep is injected", async () => {
   const store = createInMemorySettlementStore();
-  let submits = 0;
+  const delays: number[] = [];
+  let confirms = 0;
   const executor: ChainExecutor = {
     async submit() {
-      submits += 1;
-      return { txHash: "0xshould-not-happen" };
+      return { txHash: "0xtx-default-retry" };
     },
     async confirm() {
+      confirms += 1;
+      if (confirms < 3) throw new TransientChainError("timeout");
       return "FINALIZED";
     },
   };
 
-  const record = await executeSettlement(
-    baseInstruction({ idempotencyKey: "MSG-1:", batchId: "MSG-1", endToEndId: "" }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
-
-  assert.equal(record.state, "REJECTED");
-  assert.equal(record.reasonProprietary, "SETTLE22_INVALID_IDEMPOTENCY_KEY");
-  assert.equal(submits, 0);
-});
-
-test("executeSettlement accepts a valid UETR idempotency key", async () => {
-  const store = createInMemorySettlementStore();
-  const executor: ChainExecutor = {
-    async submit() {
-      return { txHash: "0xtx-uetr" };
+  const record = await executeSettlement(baseInstruction(), {
+    store,
+    executor,
+    retry: {
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
     },
-    async confirm() {
-      return "FINALIZED";
-    },
-  };
-
-  const record = await executeSettlement(
-    baseInstruction({
-      idempotencyKey: "123e4567-e89b-12d3-a456-426614174000",
-      batchId: undefined,
-      endToEndId: "",
-    }),
-    { store, executor, now: () => "2026-01-01T00:00:00Z" },
-  );
+  });
 
   assert.equal(record.state, "FINALIZED");
+  assert.equal(confirms, 3);
+  assert.deepEqual(delays, [50, 100]);
+});
+
+test("executeSettlement keeps SUBMITTED when transient confirm errors exhaust retries and resumes without resubmitting", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  let confirms = 0;
+  let failConfirm = true;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      return { txHash: "0xtx-exhausted" };
+    },
+    async confirm() {
+      confirms += 1;
+      if (failConfirm) throw new TransientChainError("RPC down");
+      return "FINALIZED";
+    },
+  };
+  const options = {
+    store,
+    executor,
+    now: () => "2026-01-01T00:00:00Z",
+    retry: { maxAttempts: 2, initialDelayMs: 10, sleep: async () => {} },
+  };
+
+  await assert.rejects(
+    () => executeSettlement(baseInstruction(), options),
+    TransientChainError,
+  );
+  assert.equal(submits, 1);
+  assert.equal(confirms, 2);
+  const stored = await store.get("batch-1:e2e-1");
+  assert.equal(stored?.state, "SUBMITTED");
+  assert.equal(stored?.txHash, "0xtx-exhausted");
+
+  failConfirm = false;
+  const record = await executeSettlement(baseInstruction(), options);
+  assert.equal(record.state, "FINALIZED");
+  assert.equal(record.txHash, "0xtx-exhausted");
+  assert.equal(submits, 1);
+  assert.equal(confirms, 3);
+});
+
+test("executeSettlement does not retry non-transient confirm errors", async () => {
+  const store = createInMemorySettlementStore();
+  const delays: number[] = [];
+  let confirms = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      return { txHash: "0xtx-fatal" };
+    },
+    async confirm() {
+      confirms += 1;
+      throw new Error("unexpected RPC response");
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      executeSettlement(baseInstruction(), {
+        store,
+        executor,
+        retry: {
+          sleep: async (ms) => {
+            delays.push(ms);
+          },
+        },
+      }),
+    /unexpected RPC response/,
+  );
+  assert.equal(confirms, 1);
+  assert.deepEqual(delays, []);
+});
+
+test("executeSettlement does not retry transient submit errors to avoid double submission", async () => {
+  const store = createInMemorySettlementStore();
+  let submits = 0;
+  let confirms = 0;
+  const executor: ChainExecutor = {
+    async submit() {
+      submits += 1;
+      throw new TransientChainError("RPC timeout");
+    },
+    async confirm() {
+      confirms += 1;
+      return "FINALIZED";
+    },
+  };
+
+  await assert.rejects(
+    () => executeSettlement(baseInstruction(), { store, executor }),
+    TransientChainError,
+  );
+  assert.equal(submits, 1);
+  assert.equal(confirms, 0);
 });

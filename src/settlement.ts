@@ -144,10 +144,75 @@ export function buildInstruction(
   };
 }
 
+/** Signals a transient RPC failure from a {@link ChainExecutor} that may be retried safely. */
+export class TransientChainError extends Error {
+  readonly transient = true;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TransientChainError";
+  }
+}
+
+/** True for errors explicitly flagged as transient (including {@link TransientChainError}). */
+export function isTransientError(error: unknown): boolean {
+  return (
+    error instanceof TransientChainError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { transient?: unknown }).transient === true)
+  );
+}
+
+export interface RetryPolicy {
+  /** Total attempts including the first. Default: 3. */
+  maxAttempts?: number;
+  /** Delay before the first retry in ms; doubles on each subsequent retry. Default: 50. */
+  initialDelayMs?: number;
+  /** Injectable timer for deterministic tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+interface ResolvedRetryPolicy {
+  maxAttempts: number;
+  initialDelayMs: number;
+  sleep: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_RETRY_POLICY: ResolvedRetryPolicy = {
+  maxAttempts: 3,
+  initialDelayMs: 50,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+function resolveRetryPolicy(policy?: RetryPolicy): ResolvedRetryPolicy {
+  return {
+    maxAttempts: policy?.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
+    initialDelayMs: policy?.initialDelayMs ?? DEFAULT_RETRY_POLICY.initialDelayMs,
+    sleep: policy?.sleep ?? DEFAULT_RETRY_POLICY.sleep,
+  };
+}
+
+async function withTransientRetry<T>(
+  operation: () => Promise<T>,
+  policy: ResolvedRetryPolicy,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (attempt >= policy.maxAttempts || !isTransientError(error)) throw error;
+      await policy.sleep(policy.initialDelayMs * 2 ** (attempt - 1));
+    }
+  }
+}
+
 export interface ExecuteSettlementOptions {
   store: SettlementStore;
   executor: ChainExecutor;
   now?: () => string;
+  /** Retry policy for transient RPC errors during confirmation (SPEC §8). */
+  retry?: RetryPolicy;
 }
 
 /**
@@ -156,6 +221,8 @@ export interface ExecuteSettlementOptions {
  * - Terminal duplicate (same key) returns the stored record with no side effects.
  * - SUBMITTED duplicate resumes confirmation instead of resubmitting.
  * - New instruction is submitted, then confirmed (finality-aware via executor).
+ * - Transient RPC errors on `confirm` are retried with exponential backoff;
+ *   `submit` is never retried because an ambiguous failure could double-send on-chain.
  */
 export async function executeSettlement(
   instruction: SettlementInstruction,
@@ -237,7 +304,10 @@ export async function executeSettlement(
     return rejected;
   }
 
-  const confirmation = await options.executor.confirm(txHash);
+  const confirmation = await withTransientRetry(
+    () => options.executor.confirm(txHash),
+    resolveRetryPolicy(options.retry),
+  );
   if (confirmation === "PENDING") {
     const pending: SettlementRecord = {
       key: instruction.idempotencyKey,
