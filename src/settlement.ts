@@ -1,4 +1,5 @@
 import type { Pacs008GroupHeader, Pacs008Transaction } from "./pacs008.js";
+import { UETR_RE } from "./codes.js";
 
 export type SettlementState =
   | "RECEIVED"
@@ -32,6 +33,7 @@ export const SETTLEMENT_PROPRIETARY_REASONS = {
   REVERTED: "SETTLE22_REVERT",
   INVALID_STATE: "SETTLE22_INVALID_STATE",
   INVALID_AMOUNT: "SETTLE22_INVALID_AMOUNT",
+  INVALID_IDEMPOTENCY_KEY: "SETTLE22_INVALID_IDEMPOTENCY_KEY",
 } as const;
 
 function isValidEvmAddress(address: string): boolean {
@@ -40,6 +42,15 @@ function isValidEvmAddress(address: string): boolean {
 
 function isValidUsdcAmount(amount: string): boolean {
   return USDC_AMOUNT_RE.test(amount) && Number(amount) > 0;
+}
+
+function isValidIdempotencyKey(key: string): boolean {
+  if (UETR_RE.test(key)) return true;
+  const separator = key.indexOf(":");
+  if (separator <= 0) return false;
+  const messageId = key.slice(0, separator).trim();
+  const endToEndId = key.slice(separator + 1).trim();
+  return messageId.length > 0 && endToEndId.length > 0;
 }
 
 export interface SettlementRecord {
@@ -151,6 +162,17 @@ export async function executeSettlement(
   options: ExecuteSettlementOptions,
 ): Promise<SettlementRecord> {
   const now = options.now ?? nowIso;
+  if (!isValidIdempotencyKey(instruction.idempotencyKey)) {
+    return {
+      key: instruction.idempotencyKey,
+      state: "REJECTED",
+      reasonProprietary: SETTLEMENT_PROPRIETARY_REASONS.INVALID_IDEMPOTENCY_KEY,
+      reasonNarrative:
+        "Invalid idempotency key: provide a UETR or a non-empty MsgId:EndToEndId",
+      updatedAt: now(),
+    };
+  }
+
   const existing = await options.store.get(instruction.idempotencyKey);
   if (existing && isTerminal(existing.state)) {
     return existing;
